@@ -1,4 +1,3 @@
-cat <<'EOF' > ~/pncp-lakehouse-mcp/README.md
 <div align="center">
 
 # 🏛️ PNCP Serverless Lakehouse & MCP Server
@@ -191,4 +190,3 @@ pncp-lakehouse-mcp/
 <div align="center">
 Desenvolvido por <b>José Santos</b> — Data & AI Engineer • <a href="https://github.com/jsantos-aie">GitHub</a>
 </div>
-EOF
