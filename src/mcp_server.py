@@ -138,17 +138,20 @@ def run_read_only_query(sql: str) -> list[dict[str, str | None]]:
                 )
             time.sleep(1)
 
+        stmt_type = status_resp["QueryExecution"].get("StatementType", "DML")
         results = athena_client.get_query_results(
             QueryExecutionId=query_execution_id, MaxResults=MAX_ROWS + 1
         )
-        rows = results["ResultSet"]["Rows"]
-        if len(rows) <= 1:
-            return []
+        result_set = results["ResultSet"]
+        headers = [
+            col["Name"] for col in result_set["ResultSetMetadata"]["ColumnInfo"]
+        ]
+        all_rows = result_set.get("Rows", [])
+        data_rows = all_rows[1:] if stmt_type == "DML" else all_rows
 
-        headers = [col.get("VarCharValue", "") for col in rows[0]["Data"]]
         parsed_rows: list[dict[str, str | None]] = []
-        for row in rows[1 : MAX_ROWS + 1]:
-            values = [col.get("VarCharValue") for col in row["Data"]]
+        for row in data_rows[:MAX_ROWS]:
+            values = [col.get("VarCharValue") for col in row.get("Data", [])]
             parsed_rows.append(dict(zip(headers, values)))
 
         return parsed_rows
