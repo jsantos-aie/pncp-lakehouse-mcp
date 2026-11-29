@@ -8,6 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 AWS_REGION = os.getenv("AWS_DEFAULT_REGION") or os.getenv("AWS_REGION") or "us-east-2"
 DATABASE = os.getenv("ATHENA_DATABASE", "pncp_lakehouse")
+WORKGROUP = os.getenv("ATHENA_WORKGROUP", "pncp_mcp_readonly")
 OUTPUT_LOCATION = os.getenv(
     "ATHENA_OUTPUT_LOCATION", "s3://pncp-lakehouse-jsantos/athena-results/"
 )
@@ -112,6 +113,7 @@ def run_read_only_query(sql: str) -> list[dict[str, str | None]]:
         execution = athena_client.start_query_execution(
             QueryString=sql,
             QueryExecutionContext={"Database": DATABASE},
+            WorkGroup=WORKGROUP,
             ResultConfiguration={"OutputLocation": OUTPUT_LOCATION},
         )
         query_execution_id = execution["QueryExecutionId"]
