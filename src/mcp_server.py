@@ -1,3 +1,5 @@
+from mcp.types import ToolAnnotations
+from src.data_dictionary import DATA_DICTIONARY_MD
 import os
 import re
 import time
@@ -75,7 +77,7 @@ def _validate_read_only_sql(sql: str) -> None:
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
 def list_tables() -> list[str]:
     """Lista todas as tabelas disponíveis no database do Lakehouse no AWS Glue."""
     try:
@@ -85,7 +87,7 @@ def list_tables() -> list[str]:
         raise ToolError(f"Erro ao listar tabelas no Glue: {e}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
 def describe_table(table_name: str) -> list[dict[str, Any]]:
     """Retorna colunas e partition keys (com tipos) de uma tabela no AWS Glue."""
     try:
@@ -104,7 +106,7 @@ def describe_table(table_name: str) -> list[dict[str, Any]]:
         raise ToolError(f"Erro ao descrever a tabela '{table_name}': {e}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
 def run_read_only_query(sql: str) -> dict:
     """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas). Sempre filtre pelas partições `uf` e `dt` quando disponíveis para evitar estourar o limite de 100 MB por query."""
     _validate_read_only_sql(sql)
@@ -185,6 +187,14 @@ def run_read_only_query(sql: str) -> dict:
         raise
     except Exception as e:
         raise ToolError(f"Erro ao executar query no Athena: {e}")
+
+
+
+
+@mcp.resource("pncp://schema/dictionary")
+def get_data_dictionary() -> str:
+    """Retorna o dicionário de dados, mapa de modalidades e armadilhas do PNCP."""
+    return DATA_DICTIONARY_MD
 
 
 if __name__ == "__main__":
