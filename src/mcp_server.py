@@ -1,6 +1,7 @@
 import os
 import re
 import time
+from typing import Any
 import boto3
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -23,17 +24,34 @@ FORBIDDEN_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 
+# Varredura em passagem única: preserva a precedência correta entre strings,
+# identificadores entre aspas duplas e comentários SQL.
+_SQL_TOKEN_PATTERN = re.compile(
+    r"""
+    '(?:''|[^'])*'      |  # string literal
+    "(?:""|[^"])*"      |  # identificador com aspas duplas
+    --[^\n]*            |  # comentário de linha
+    /\*.*?\*/              # comentário de bloco
+    """,
+    re.VERBOSE | re.DOTALL,
+)
 
-def _strip_comments_and_literals(sql: str) -> str:
-    """Remove comentários SQL e strings literais para evitar falsos positivos na validação."""
-    no_block_comments = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
-    no_line_comments = re.sub(r"--[^\n]*", " ", no_block_comments)
-    no_strings = re.sub(r"'(?:''|[^'])*'", "''", no_line_comments)
-    return no_strings
+
+def _sanitize_sql(sql: str) -> str:
+    """Substitui strings, identificadores entre aspas e comentários em uma única passagem."""
+    def _replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token.startswith("'"):
+            return "''"
+        if token.startswith('"'):
+            return '""'
+        return " "
+
+    return _SQL_TOKEN_PATTERN.sub(_replace, sql)
 
 
 def _validate_read_only_sql(sql: str) -> None:
-    cleaned = _strip_comments_and_literals(sql).strip()
+    cleaned = _sanitize_sql(sql).strip()
     if not cleaned:
         raise ToolError("A query SQL está vazia.")
 
@@ -67,18 +85,26 @@ def list_tables() -> list[str]:
 
 
 @mcp.tool()
-def describe_table(table_name: str) -> list[dict[str, str]]:
-    """Retorna as colunas e tipos de dados de uma tabela específica no AWS Glue."""
+def describe_table(table_name: str) -> list[dict[str, Any]]:
+    """Retorna colunas e partition keys (com tipos) de uma tabela no AWS Glue."""
     try:
         response = glue_client.get_table(DatabaseName=DATABASE, Name=table_name)
-        columns = response["Table"]["StorageDescriptor"]["Columns"]
-        return [{"name": col["Name"], "type": col["Type"]} for col in columns]
+        table = response["Table"]
+        columns = [
+            {"name": col["Name"], "type": col["Type"], "partition_key": False}
+            for col in table["StorageDescriptor"].get("Columns", [])
+        ]
+        partitions = [
+            {"name": col["Name"], "type": col["Type"], "partition_key": True}
+            for col in table.get("PartitionKeys", [])
+        ]
+        return columns + partitions
     except Exception as e:
         raise ToolError(f"Erro ao descrever a tabela '{table_name}': {e}")
 
 
 @mcp.tool()
-def run_read_only_query(sql: str) -> list[dict[str, str]]:
+def run_read_only_query(sql: str) -> list[dict[str, str | None]]:
     """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas)."""
     _validate_read_only_sql(sql)
 
@@ -110,7 +136,6 @@ def run_read_only_query(sql: str) -> list[dict[str, str]]:
                 )
             time.sleep(1)
 
-        # +1 porque a primeira linha do Athena é o cabeçalho
         results = athena_client.get_query_results(
             QueryExecutionId=query_execution_id, MaxResults=MAX_ROWS + 1
         )
@@ -119,9 +144,9 @@ def run_read_only_query(sql: str) -> list[dict[str, str]]:
             return []
 
         headers = [col.get("VarCharValue", "") for col in rows[0]["Data"]]
-        parsed_rows = []
+        parsed_rows: list[dict[str, str | None]] = []
         for row in rows[1 : MAX_ROWS + 1]:
-            values = [col.get("VarCharValue", "") for col in row["Data"]]
+            values = [col.get("VarCharValue") for col in row["Data"]]
             parsed_rows.append(dict(zip(headers, values)))
 
         return parsed_rows
