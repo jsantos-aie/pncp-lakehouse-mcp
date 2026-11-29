@@ -108,7 +108,7 @@ def describe_table(table_name: str) -> list[dict[str, Any]]:
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
 def run_read_only_query(sql: str) -> dict:
-    """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas). Sempre filtre pelas partições `uf` e `dt` quando disponíveis para evitar estourar o limite de 100 MB por query."""
+    """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas). Prefira `silver_contratacoes` e filtre por `uf` e `dt_referencia` (na `raw_contratacoes`, por `uf` e `dt`). Leia antes o resource `pncp://schema/dictionary`, com modalidades e armadilhas dos dados. Se vier `truncated: true`, refaça com GROUP BY ou LIMIT em vez de listar linhas."""
     _validate_read_only_sql(sql)
 
     try:
@@ -190,6 +190,12 @@ def run_read_only_query(sql: str) -> dict:
 
 
 
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+def read_data_dictionary() -> str:
+    """Retorna o dicionário de dados (tabelas, modalidades e armadilhas). Chame antes da primeira consulta."""
+    return DATA_DICTIONARY_MD
 
 @mcp.resource("pncp://schema/dictionary")
 def get_data_dictionary() -> str:

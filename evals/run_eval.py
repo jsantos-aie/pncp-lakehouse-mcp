@@ -1,4 +1,4 @@
-"""Executa as queries de referência do benchmark contra o MCP server e mede custo na Silver."""
+"""Executa o benchmark de custo das consultas de referência contra o servidor MCP."""
 
 import json
 from pathlib import Path
@@ -21,7 +21,7 @@ def main() -> None:
             f"truncated={str(res['truncated']):<5} | scanned={scanned:>7} B | {res.get('execution_time_ms', 0)} ms"
         )
 
-    print(f"\nTotal escaneado no benchmark (Silver Iceberg): {total_bytes:,} bytes ({total_bytes / 1024:.1f} KB)")
+    print(f"\nTotal escaneado no benchmark de custo das consultas de referência: {total_bytes:,} bytes ({total_bytes / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":

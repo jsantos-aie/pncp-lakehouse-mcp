@@ -42,3 +42,14 @@ jobs:
           else
             uv run python src/extract_pncp.py
           fi
+
+      - name: Build Silver (Iceberg MERGE)
+        env:
+          TARGET_DATE: ${{ inputs.target_date }}
+          ATHENA_WORKGROUP: pncp_etl
+        run: |
+          if [ -n "$TARGET_DATE" ]; then
+            uv run python src/build_silver.py --date "$TARGET_DATE"
+          else
+            uv run python src/build_silver.py
+          fi

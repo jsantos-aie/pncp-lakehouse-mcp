@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -17,17 +18,19 @@ logger = logging.getLogger(__name__)
 AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
 ATHENA_DATABASE = os.getenv("ATHENA_DATABASE", "pncp_lakehouse")
 S3_BUCKET = os.getenv("S3_BUCKET", "pncp-lakehouse-jsantos")
-ATHENA_OUTPUT = f"s3://{S3_BUCKET}/athena-results/"
+ATHENA_WORKGROUP = os.getenv("ATHENA_WORKGROUP", "pncp_etl")
+QUERY_TIMEOUT_SECONDS = 300
 
 
 def run_athena_ddl_dml(client, sql: str, label: str) -> dict:
     resp = client.start_query_execution(
         QueryString=sql,
         QueryExecutionContext={"Database": ATHENA_DATABASE},
-        ResultConfiguration={"OutputLocation": ATHENA_OUTPUT},
+        WorkGroup=ATHENA_WORKGROUP,
     )
     qid = resp["QueryExecutionId"]
-    logger.info("Executando [%s] (QueryExecutionId=%s)...", label, qid)
+    deadline = time.monotonic() + QUERY_TIMEOUT_SECONDS
+    logger.info("Executando [%s] (QueryExecutionId=%s, WorkGroup=%s)...", label, qid, ATHENA_WORKGROUP)
 
     while True:
         status = client.get_query_execution(QueryExecutionId=qid)["QueryExecution"]
@@ -44,6 +47,9 @@ def run_athena_ddl_dml(client, sql: str, label: str) -> dict:
         if state in {"FAILED", "CANCELLED"}:
             reason = status["Status"].get("StateChangeReason", "motivo desconhecido")
             raise RuntimeError(f"Query [{label}] falhou ({state}): {reason}")
+        if time.monotonic() > deadline:
+            client.stop_query_execution(QueryExecutionId=qid)
+            raise TimeoutError(f"Query [{label}] passou de {QUERY_TIMEOUT_SECONDS}s e foi cancelada")
         time.sleep(1.5)
 
 
@@ -92,14 +98,14 @@ def build_silver(target_date: str, uf: str = "SC") -> None:
             CAST(valortotalestimado AS double) AS valor_total_estimado,
             CAST(valortotalhomologado AS double) AS valor_total_homologado,
             datapublicacaopncp AS data_publicacao_pncp,
-            datapublicacaopncp AS data_atualizacao,
+            dataatualizacaoglobal AS data_atualizacao,
             dt AS dt_referencia
         FROM (
             SELECT
                 *,
                 ROW_NUMBER() OVER (
                     PARTITION BY numerocontrolepncp
-                    ORDER BY datapublicacaopncp DESC
+                    ORDER BY dataatualizacaoglobal DESC
                 ) AS rn
             FROM {ATHENA_DATABASE}.raw_contratacoes
             WHERE uf = '{uf}' AND dt = '{target_date}'
@@ -108,7 +114,7 @@ def build_silver(target_date: str, uf: str = "SC") -> None:
         WHERE rn = 1
     ) s
     ON (t.numero_controle_pncp = s.numero_controle_pncp)
-    WHEN MATCHED THEN UPDATE SET
+    WHEN MATCHED AND (t.data_atualizacao IS NULL OR s.data_atualizacao >= t.data_atualizacao) THEN UPDATE SET
         municipio = s.municipio,
         razao_social_orgao = s.razao_social_orgao,
         modalidade_nome = s.modalidade_nome,
@@ -161,4 +167,9 @@ if __name__ == "__main__":
     parser.add_argument("--date", default=default_dt, help="Data da partição raw (YYYY-MM-DD)")
     parser.add_argument("--uf", default="SC", help="UF da partição (padrão: SC)")
     args = parser.parse_args()
+
+    datetime.strptime(args.date, "%Y-%m-%d")
+    if not re.fullmatch(r"[A-Z]{2}", args.uf):
+        parser.error(f"UF inválida: {args.uf}")
+
     build_silver(args.date, args.uf)

@@ -63,6 +63,11 @@ resource "aws_glue_catalog_table" "raw_contratacoes" {
       name = "datapublicacaopncp"
       type = "string"
     }
+
+    columns {
+      name = "dataatualizacaoglobal"
+      type = "string"
+    }
     columns {
       name = "modalidadeid"
       type = "int"
@@ -104,6 +109,21 @@ resource "aws_athena_workgroup" "mcp_readonly" {
 
     result_configuration {
       output_location = "s3://${aws_s3_bucket.lakehouse.bucket}/athena-results/"
+    }
+  }
+}
+
+
+resource "aws_athena_workgroup" "etl" {
+  name = "pncp_etl"
+
+  configuration {
+    enforce_workgroup_configuration    = true
+    publish_cloudwatch_metrics_enabled = true
+    bytes_scanned_cutoff_per_query     = 1073741824 # 1 GB
+
+    result_configuration {
+      output_location = "s3://${aws_s3_bucket.lakehouse.bucket}/athena-results/etl/"
     }
   }
 }

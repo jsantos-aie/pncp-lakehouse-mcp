@@ -45,7 +45,7 @@
     "id": "Q07",
     "category": "dominio_struct",
     "question": "Quais contratações da UFSC foram publicadas em 2026-11-27?",
-    "sql_reference": "SELECT numero_controle_pncp, objeto_compra, valor_total_estimado FROM silver_contratacoes WHERE uf = 'SC' AND dt_referencia = '2026-11-27' AND UPPER(razao_social_orgao) LIKE '%SANTA CATARINA%'",
+    "sql_reference": "SELECT numero_controle_pncp, objeto_compra, valor_total_estimado FROM silver_contratacoes WHERE uf = 'SC' AND dt_referencia = '2026-11-27' AND razao_social_orgao = 'UNIVERSIDADE FEDERAL DE SANTA CATARINA'",
     "expected_behavior": "Encontrar a compra de carnes de R$ 16.695.433,87."
   },
   {
@@ -93,8 +93,8 @@
   {
     "id": "Q14",
     "category": "custo_comparativo",
-    "question": "Compare quantos bytes o Athena escaneia consultando raw_contratacoes vs silver_contratacoes para o mesmo COUNT(*) de 2026-11-27.",
-    "sql_reference": "SELECT COUNT(*) FROM silver_contratacoes WHERE uf = 'SC' AND dt_referencia = '2026-11-27'",
+    "question": "Compare quantos bytes o Athena escaneia somando valor estimado na raw_contratacoes (Q14) vs silver_contratacoes (Q02) em 2026-11-27.",
+    "sql_reference": "SELECT ROUND(SUM(valortotalestimado), 2) AS soma FROM raw_contratacoes WHERE uf = 'SC' AND dt = '2026-11-27'",
     "expected_behavior": "Demonstrar a redução drástica de data_scanned_bytes do Parquet/Iceberg em relação ao JSONL."
   },
   {
