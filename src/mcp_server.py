@@ -105,7 +105,7 @@ def describe_table(table_name: str) -> list[dict[str, Any]]:
 
 
 @mcp.tool()
-def run_read_only_query(sql: str) -> list[dict[str, str | None]]:
+def run_read_only_query(sql: str) -> dict:
     """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas). Sempre filtre pelas partições `uf` e `dt` quando disponíveis para evitar estourar o limite de 100 MB por query."""
     _validate_read_only_sql(sql)
 
@@ -139,22 +139,45 @@ def run_read_only_query(sql: str) -> list[dict[str, str | None]]:
             time.sleep(1)
 
         stmt_type = status_resp["QueryExecution"].get("StatementType", "DML")
+        # Pede MAX_ROWS + 2 (1 cabeçalho DML + 1 linha extra para detectar truncamento)
         results = athena_client.get_query_results(
-            QueryExecutionId=query_execution_id, MaxResults=MAX_ROWS + 1
+            QueryExecutionId=query_execution_id, MaxResults=MAX_ROWS + 2
         )
         result_set = results["ResultSet"]
-        headers = [
-            col["Name"] for col in result_set["ResultSetMetadata"]["ColumnInfo"]
-        ]
+        col_info = result_set["ResultSetMetadata"]["ColumnInfo"]
+        headers = [col["Name"] for col in col_info]
+        col_types = [col.get("Type", "varchar").lower() for col in col_info]
+
         all_rows = result_set.get("Rows", [])
         data_rows = all_rows[1:] if stmt_type == "DML" else all_rows
+        truncated = len(data_rows) > MAX_ROWS or bool(results.get("NextToken"))
 
-        parsed_rows: list[dict[str, str | None]] = []
+        def _cast(val: str | None, col_type: str):
+            if val is None:
+                return None
+            try:
+                if col_type in {"tinyint", "smallint", "integer", "int", "bigint"}:
+                    return int(val)
+                if col_type in {"float", "double", "real", "decimal"}:
+                    return round(float(val), 4)
+                if col_type == "boolean":
+                    return val.lower() == "true"
+            except ValueError:
+                return val
+            return val
+
+        parsed_rows: list[dict] = []
         for row in data_rows[:MAX_ROWS]:
-            values = [col.get("VarCharValue") for col in row.get("Data", [])]
-            parsed_rows.append(dict(zip(headers, values)))
+            raw_vals = [col.get("VarCharValue") for col in row.get("Data", [])]
+            typed_vals = [_cast(v, t) for v, t in zip(raw_vals, col_types)]
+            parsed_rows.append(dict(zip(headers, typed_vals)))
 
-        return parsed_rows
+        return {
+            "rows": parsed_rows,
+            "row_count": len(parsed_rows),
+            "truncated": truncated,
+            "max_rows": MAX_ROWS,
+        }
     except ToolError:
         raise
     except Exception as e:
