@@ -1,94 +1,123 @@
+import os
 import re
 import time
 import boto3
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
-DATABASE = "pncp_lakehouse"
-OUTPUT_LOCATION = "s3://pncp-lakehouse-jsantos/athena-results/"
-MAX_ROWS = 50
+AWS_REGION = os.getenv("AWS_DEFAULT_REGION") or os.getenv("AWS_REGION") or "us-east-2"
+DATABASE = os.getenv("ATHENA_DATABASE", "pncp_lakehouse")
+OUTPUT_LOCATION = os.getenv(
+    "ATHENA_OUTPUT_LOCATION", "s3://pncp-lakehouse-jsantos/athena-results/"
+)
 
-# Palavras bloqueadas para garantir execução estritamente read-only
+glue_client = boto3.client("glue", region_name=AWS_REGION)
+athena_client = boto3.client("athena", region_name=AWS_REGION)
+
+mcp = MCPServer("pncp-athena-server")
+
 FORBIDDEN_KEYWORDS = re.compile(
-    r"\b(DROP|DELETE|UPDATE|INSERT|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|MSCK)\b",
+    r"\b(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE|TRUNCATE|MERGE|GRANT|REVOKE|UNLOAD|MSCK|CALL|EXECUTE)\b",
     re.IGNORECASE,
 )
 
-mcp = MCPServer("pncp-athena-server")
-athena = boto3.client("athena")
-glue = boto3.client("glue")
+
+def _strip_comments_and_literals(sql: str) -> str:
+    """Remove comentários SQL e strings literais para evitar falsos positivos na validação."""
+    no_block_comments = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
+    no_line_comments = re.sub(r"--[^\n]*", " ", no_block_comments)
+    no_strings = re.sub(r"'(?:''|[^'])*'", "''", no_line_comments)
+    return no_strings
 
 
-def _execute_athena_query(sql: str, timeout_sec: int = 30) -> list[dict]:
-    """Dispara uma query no Athena, aguarda finalizar e retorna lista de dicts."""
-    response = athena.start_query_execution(
-        QueryString=sql,
-        QueryExecutionContext={"Database": DATABASE},
-        ResultConfiguration={"OutputLocation": OUTPUT_LOCATION},
-    )
-    execution_id = response["QueryExecutionId"]
+def _validate_read_only_sql(sql: str) -> None:
+    cleaned = _strip_comments_and_literals(sql).strip()
+    if not cleaned:
+        raise ToolError("A query SQL está vazia.")
 
-    elapsed = 0
-    while elapsed < timeout_sec:
-        status = athena.get_query_execution(QueryExecutionId=execution_id)
-        state = status["QueryExecution"]["Status"]["State"]
-        if state == "SUCCEEDED":
-            break
-        if state in ("FAILED", "CANCELLED"):
-            reason = status["QueryExecution"]["Status"].get(
-                "StateChangeReason", "Erro desconhecido"
-            )
-            raise RuntimeError(f"Query {state}: {reason}")
-        time.sleep(1)
-        elapsed += 1
-    else:
-        raise TimeoutError(f"Query excedeu o limite de {timeout_sec}s.")
+    cleaned_no_trailing_semi = cleaned.rstrip(";").strip()
+    if ";" in cleaned_no_trailing_semi:
+        raise ToolError(
+            "Múltiplas instruções SQL não são permitidas. Envie apenas uma consulta por vez."
+        )
 
-    results = athena.get_query_results(
-        QueryExecutionId=execution_id,
-        MaxResults=MAX_ROWS + 1,  # +1 para a linha de cabeçalho
-    )
-    rows = results["ResultSet"]["Rows"]
-    if len(rows) <= 1:
-        return []
+    normalized_start = cleaned_no_trailing_semi.lstrip("(").strip()
+    if not re.match(r"^(SELECT|WITH|SHOW|DESCRIBE)\b", normalized_start, re.IGNORECASE):
+        raise ToolError(
+            "Apenas consultas de leitura iniciadas por SELECT, WITH, SHOW ou DESCRIBE são permitidas."
+        )
 
-    headers = [col.get("VarCharValue", "") for col in rows[0]["Data"]]
-    data = []
-    for row in rows[1:]:
-        values = [col.get("VarCharValue", None) for col in row["Data"]]
-        data.append(dict(zip(headers, values)))
-    return data
+    forbidden = FORBIDDEN_KEYWORDS.search(cleaned_no_trailing_semi)
+    if forbidden:
+        raise ToolError(
+            f"Operação bloqueada: a palavra-chave '{forbidden.group(0).upper()}' não é permitida em modo somente leitura."
+        )
 
 
 @mcp.tool()
 def list_tables() -> list[str]:
-    """Lista todas as tabelas disponíveis no banco pncp_lakehouse."""
-    response = glue.get_tables(DatabaseName=DATABASE)
-    return [table["Name"] for table in response.get("TableList", [])]
+    """Lista todas as tabelas disponíveis no database do Lakehouse no AWS Glue."""
+    try:
+        response = glue_client.get_tables(DatabaseName=DATABASE)
+        return [table["Name"] for table in response.get("TableList", [])]
+    except Exception as e:
+        raise ToolError(f"Erro ao listar tabelas no Glue: {e}")
 
 
 @mcp.tool()
-def describe_table(table_name: str) -> list[dict]:
-    """Retorna o schema (colunas e tipos) de uma tabela do pncp_lakehouse."""
-    response = glue.get_table(DatabaseName=DATABASE, Name=table_name)
-    columns = response["Table"]["StorageDescriptor"]["Columns"]
-    return [{"name": c["Name"], "type": c["Type"]} for c in columns]
+def describe_table(table_name: str) -> list[dict[str, str]]:
+    """Retorna as colunas e tipos de dados de uma tabela específica no AWS Glue."""
+    try:
+        response = glue_client.get_table(DatabaseName=DATABASE, Name=table_name)
+        columns = response["Table"]["StorageDescriptor"]["Columns"]
+        return [{"name": col["Name"], "type": col["Type"]} for col in columns]
+    except Exception as e:
+        raise ToolError(f"Erro ao descrever a tabela '{table_name}': {e}")
 
 
 @mcp.tool()
-def run_read_only_query(sql: str) -> list[dict]:
-    """
-    Executa uma consulta SQL somente leitura (SELECT) no Amazon Athena.
-    Retorna no máximo 50 linhas.
-    """
-    cleaned_sql = sql.strip().rstrip(";")
+def run_read_only_query(sql: str) -> list[dict[str, str]]:
+    """Valida e executa uma consulta SQL somente leitura no Amazon Athena."""
+    _validate_read_only_sql(sql)
 
-    if not re.match(r"^(SELECT|WITH)\b", cleaned_sql, re.IGNORECASE):
-        raise ValueError("Apenas consultas SELECT ou WITH são permitidas.")
+    try:
+        execution = athena_client.start_query_execution(
+            QueryString=sql,
+            QueryExecutionContext={"Database": DATABASE},
+            ResultConfiguration={"OutputLocation": OUTPUT_LOCATION},
+        )
+        query_execution_id = execution["QueryExecutionId"]
 
-    if FORBIDDEN_KEYWORDS.search(cleaned_sql):
-        raise ValueError("Consulta bloqueada: contém comandos de escrita/DDL.")
+        while True:
+            status_resp = athena_client.get_query_execution(
+                QueryExecutionId=query_execution_id
+            )
+            state = status_resp["QueryExecution"]["Status"]["State"]
+            if state == "SUCCEEDED":
+                break
+            if state in ("FAILED", "CANCELLED"):
+                reason = status_resp["QueryExecution"]["Status"].get(
+                    "StateChangeReason", "Motivo desconhecido"
+                )
+                raise ToolError(f"A query falhou no Athena ({state}): {reason}")
+            time.sleep(1)
 
-    return _execute_athena_query(cleaned_sql)
+        results = athena_client.get_query_results(QueryExecutionId=query_execution_id)
+        rows = results["ResultSet"]["Rows"]
+        if len(rows) <= 1:
+            return []
+
+        headers = [col.get("VarCharValue", "") for col in rows[0]["Data"]]
+        parsed_rows = []
+        for row in rows[1:]:
+            values = [col.get("VarCharValue", "") for col in row["Data"]]
+            parsed_rows.append(dict(zip(headers, values)))
+
+        return parsed_rows
+    except ToolError:
+        raise
+    except Exception as e:
+        raise ToolError(f"Erro ao executar query no Athena: {e}")
 
 
 if __name__ == "__main__":
