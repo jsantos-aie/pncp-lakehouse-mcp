@@ -40,14 +40,14 @@ sequenceDiagram
     participant Glue as 📚 AWS Glue Catalog
     participant Athena as ⚡ Amazon Athena
 
-    rect rgb(235, 245, 255)
+    rect rgba(59, 130, 246, 0.12)
         Note over GA, S3: FASE 1 — Ingestão Automatizada Diária (IAM Least Privilege: apenas s3:PutObject em raw/*)
         GA->>PNCP: Executa extract_pncp.py (GET contratações SC)
         PNCP-->>GA: Retorna payload JSON das licitações
         GA->>S3: Upload particionado em s3://pncp-lakehouse-jsantos/raw/
     end
 
-    rect rgb(240, 253, 244)
+    rect rgba(16, 185, 129, 0.12)
         Note over User, Glue: FASE 2 — Descoberta Autônoma de Schema via MCP
         User->>LLM: "Quais as 5 maiores contratações em SC?"
         LLM->>MCP: Tool call: list_tables()
@@ -60,7 +60,7 @@ sequenceDiagram
         MCP-->>LLM: Metadados estruturados
     end
 
-    rect rgb(254, 249, 231)
+    rect rgba(245, 158, 11, 0.12)
         Note over LLM, Athena: FASE 3 — Validação Read-Only, Guardrails e Execução no Athena
         LLM->>MCP: Tool call: run_read_only_query(sql)
         Note over MCP: Remove comentários (--, /* */) e literais ('...')<br/>Bloqueia múltiplas queries e DDL/DML (DROP, UNLOAD, CTAS...)
