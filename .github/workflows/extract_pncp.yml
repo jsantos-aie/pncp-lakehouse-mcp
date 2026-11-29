@@ -2,21 +2,29 @@ name: Daily PNCP Extraction
 
 on:
   schedule:
-    # Roda todo dia às 08:00 (Horário de Brasília / 11:00 UTC)
-    - cron: "0 11 * * *"
-  # Permite rodar manualmente pela aba Actions do GitHub para testar agora
+    - cron: "0 11 * * *" # 08:00 BRT
   workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Data para backfill (YYYY-MM-DD). Deixe vazio para D-2."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extract-pncp-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  extract-and-load:
+  extract:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -25,5 +33,12 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-2
 
-      - name: Run PNCP extraction
-        run: uv run python src/extract_pncp.py
+      - name: Run PNCP Extractor
+        env:
+          TARGET_DATE: ${{ inputs.target_date }}
+        run: |
+          if [ -n "$TARGET_DATE" ]; then
+            uv run python src/extract_pncp.py --date "$TARGET_DATE"
+          else
+            uv run python src/extract_pncp.py
+          fi
