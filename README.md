@@ -44,7 +44,7 @@ sequenceDiagram
 
     rect rgba(59, 130, 246, 0.12)
         Note over GA, S3: FASE 1 — Ingestão Diária via OIDC (Paginação completa + Retry/Backoff + Deduplicação)
-        GA->>PNCP: extract_pncp.py (GET modalidades 4, 6, 8, 9 — todas as páginas)
+        GA->>PNCP: extract_pncp.py (GET modalidades 4, 5, 6, 7, 8, 9, 12 — todas as páginas)
         PNCP-->>GA: Payloads JSON paginados
         GA->>S3: Upload JSONL particionado em s3://pncp-lakehouse-jsantos/raw/uf=SC/dt=YYYY-MM-DD/
     end
@@ -118,7 +118,7 @@ O servidor (`src/mcp_server.py`) expõe 3 ferramentas padronizadas para qualquer
 
 ### 1. Clone, instale e rode os testes
 ```bash
-git clone [https://github.com/jsantos-aie/pncp-lakehouse-mcp.git](https://github.com/jsantos-aie/pncp-lakehouse-mcp.git)
+git clone https://github.com/jsantos-aie/pncp-lakehouse-mcp.git
 cd pncp-lakehouse-mcp
 uv sync --dev
 uv run pytest -v

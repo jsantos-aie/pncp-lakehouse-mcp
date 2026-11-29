@@ -22,7 +22,7 @@ data "aws_iam_policy_document" "github_oidc_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:jsantos-aie@362536041/pncp-lakehouse-mcp@1476236117:ref:refs/heads/main"]
+      values   = [var.github_oidc_sub]
     }
   }
 }
@@ -109,7 +109,7 @@ resource "aws_iam_role" "mcp_readonly" {
     Statement = [
       {
         Effect    = "Allow"
-        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/claude-code" }
+        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/${var.mcp_iam_user}" }
         Action    = "sts:AssumeRole"
       }
     ]

@@ -1,0 +1,4 @@
+aws_region      = "us-east-2"
+bucket_name     = "seu-bucket-pncp-unico"
+github_oidc_sub = "repo:seu-usuario/seu-repo:ref:refs/heads/main"
+mcp_iam_user    = "seu-usuario-iam-local"

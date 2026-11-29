@@ -16,10 +16,16 @@ variable "glue_database_name" {
   default     = "pncp_lakehouse"
 }
 
-variable "github_repo" {
-  description = "Repositório GitHub autorizado via OIDC (org/repo)"
+variable "github_oidc_sub" {
+  description = "Claim sub exato do token OIDC do GitHub Actions"
   type        = string
-  default     = "jsantos-aie/pncp-lakehouse-mcp"
+  default     = "repo:jsantos-aie@362536041/pncp-lakehouse-mcp@1476236117:ref:refs/heads/main"
+}
+
+variable "mcp_iam_user" {
+  description = "Usuario IAM local autorizado a assumir a role pncp-mcp-readonly"
+  type        = string
+  default     = "claude-code"
 }
 
 variable "athena_scan_limit_bytes" {

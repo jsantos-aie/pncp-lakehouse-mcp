@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 PNCP_BASE_URL = "https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao"
 DEFAULT_BUCKET = os.getenv("S3_BUCKET", "pncp-lakehouse-jsantos")
 DEFAULT_UF = os.getenv("PNCP_UF", "SC")
-DEFAULT_MODALIDADES = [4, 5, 6, 7, 8, 9, 12]  # Concorrência, Pregão Eletrônico, Dispensa, Inexigibilidade
+DEFAULT_MODALIDADES = [4, 5, 6, 7, 8, 9, 12]  # Concorrência E/P, Pregão E/P, Dispensa, Inexigibilidade, Credenciamento
 PAGE_SIZE = 50
 REQUEST_TIMEOUT_SECONDS = 30
 
@@ -163,7 +163,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         nargs="+",
         default=DEFAULT_MODALIDADES,
-        help="Códigos de modalidade do PNCP (padrão: 4 6 8 9).",
+        help="Códigos de modalidade do PNCP (padrão: 4 5 6 7 8 9 12).",
     )
     parser.add_argument(
         "--bucket",

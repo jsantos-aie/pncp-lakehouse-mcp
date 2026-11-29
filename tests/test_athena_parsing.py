@@ -19,7 +19,7 @@ def _mock_athena_flow(stmt_type: str, rows: list[dict], col_info: list[dict], ne
             return_value={
                 "QueryExecution": {
                     "Status": {"State": "SUCCEEDED"},
-                    "StatementType": stmt_type,
+                    "StatementType": stmt_type, "Statistics": {"DataScannedInBytes": 1024, "EngineExecutionTimeInMillis": 250},
                 }
             },
         ),
@@ -39,6 +39,8 @@ def test_ddl_keeps_first_row() -> None:
         "row_count": 1,
         "truncated": False,
         "max_rows": MAX_ROWS,
+        "data_scanned_bytes": 1024,
+        "execution_time_ms": 250,
     }
 
 

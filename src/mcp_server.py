@@ -172,11 +172,14 @@ def run_read_only_query(sql: str) -> dict:
             typed_vals = [_cast(v, t) for v, t in zip(raw_vals, col_types)]
             parsed_rows.append(dict(zip(headers, typed_vals)))
 
+        stats = status_resp["QueryExecution"].get("Statistics", {})
         return {
             "rows": parsed_rows,
             "row_count": len(parsed_rows),
             "truncated": truncated,
             "max_rows": MAX_ROWS,
+            "data_scanned_bytes": stats.get("DataScannedInBytes", 0),
+            "execution_time_ms": stats.get("EngineExecutionTimeInMillis", 0),
         }
     except ToolError:
         raise
