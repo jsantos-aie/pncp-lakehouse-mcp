@@ -1,130 +1,194 @@
+cat <<'EOF' > ~/pncp-lakehouse-mcp/README.md
+<div align="center">
+
 # 🏛️ PNCP Serverless Lakehouse & MCP Server
 
-![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)
-![uv](https://img.shields.io/badge/uv-package%20manager-DE5FE9?style=flat-square)
-![AWS](https://img.shields.io/badge/AWS-S3%20%7C%20Glue%20%7C%20Athena-FF9900?style=flat-square&logo=amazonaws&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-SDK%20v2-000000?style=flat-square)
-[![Daily PNCP Extraction](https://github.com/jsantos-aie/pncp-lakehouse-mcp/actions/workflows/extract_pncp.yml/badge.svg)](https://github.com/jsantos-aie/pncp-lakehouse-mcp/actions/workflows/extract_pncp.yml)
+**Serverless Data Lakehouse na AWS + Servidor MCP (Model Context Protocol) para análise de licitações públicas brasileiras em linguagem natural.**
 
-An end-to-end **Serverless Data Lakehouse** and **Model Context Protocol (MCP)** server that ingests Brazilian public procurement data from the [PNCP API](https://pncp.gov.br/) (Santa Catarina) into AWS and exposes it safely to LLMs like Claude Code for natural-language SQL analytics.
+[![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![uv](https://img.shields.io/badge/uv-Package_Manager-DE5FE9?style=for-the-badge&logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
+[![AWS](https://img.shields.io/badge/AWS-S3_%7C_Glue_%7C_Athena-232F3E?style=for-the-badge&logo=amazonaws&logoColor=FF9900)](https://aws.amazon.com/)
+[![MCP SDK v2](https://img.shields.io/badge/MCP-SDK_v2-000000?style=for-the-badge)](https://modelcontextprotocol.io/)
+[![Daily PNCP Extraction](https://img.shields.io/github/actions/workflow/status/jsantos-aie/pncp-lakehouse-mcp/extract_pncp.yml?style=for-the-badge&label=Daily%20Pipeline)](https://github.com/jsantos-aie/pncp-lakehouse-mcp/actions/workflows/extract_pncp.yml)
+
+[Fluxo de Execução](#-fluxo-de-execução-end-to-end) • [Segurança & Guardrails](#-segurança--guardrails-by-design) • [Tools MCP](#-mcp-tools-expostas) • [Como Rodar](#-como-rodar) • [Roadmap](#-roadmap)
+
+</div>
 
 ---
 
-## 🏗️ Architecture
+## 🎯 Visão Geral
+
+Este projeto resolve um problema real de Engenharia de Dados e IA: **como expor dados públicos governamentais (PNCP — Santa Catarina) para LLMs de forma automatizada, barata e segura**, sem dar acesso destrutivo ao Data Lake e sem estourar a janela de contexto do modelo.
+
+* **Ingestão 100% Automatizada:** Pipeline diário via GitHub Actions (08:00 BRT) gravando JSON na camada `raw/` do Amazon S3.
+* **Arquitetura Zero-Idle:** Custo próximo de zero usando apenas serviços Serverless da AWS (`S3`, `Glue Data Catalog` e `Athena` em `us-east-2`).
+* **AI-Native (MCP):** Servidor MCP em Python (`stdio`) que permite ao Claude descobrir schemas e gerar consultas SQL otimizadas de forma autônoma.
+
+---
+
+## 🔄 Fluxo de Execução End-to-End
 
 ```mermaid
-flowchart LR
-    subgraph Orchestration["GitHub Actions (CI/CD)"]
-        GA["Daily Cron (08:00 BRT)<br/>& Manual Dispatch"]
+sequenceDiagram
+    autonumber
+    actor User as 👤 Usuário (Claude Desktop / Code)
+    participant GA as ⚙️ GitHub Actions (Cron 08h BRT)
+    participant PNCP as 🌐 API Pública PNCP (SC)
+    participant S3 as 🪣 Amazon S3 (Raw Zone)
+    participant LLM as 🤖 Claude (MCP Client)
+    participant MCP as 🛡️ MCP Server (Python / SDK v2)
+    participant Glue as 📚 AWS Glue Catalog
+    participant Athena as ⚡ Amazon Athena
+
+    rect rgb(235, 245, 255)
+        Note over GA, S3: FASE 1 — Ingestão Automatizada Diária (IAM Least Privilege: apenas s3:PutObject em raw/*)
+        GA->>PNCP: Executa extract_pncp.py (GET contratações SC)
+        PNCP-->>GA: Retorna payload JSON das licitações
+        GA->>S3: Upload particionado em s3://pncp-lakehouse-jsantos/raw/
     end
 
-    subgraph Source["External Data Source"]
-        API["PNCP Public API<br/>(Santa Catarina)"]
+    rect rgb(240, 253, 244)
+        Note over User, Glue: FASE 2 — Descoberta Autônoma de Schema via MCP
+        User->>LLM: "Quais as 5 maiores contratações em SC?"
+        LLM->>MCP: Tool call: list_tables()
+        MCP->>Glue: get_tables(DatabaseName="pncp_lakehouse")
+        Glue-->>MCP: ["raw_contratacoes"]
+        MCP-->>LLM: Lista de tabelas disponíveis
+        LLM->>MCP: Tool call: describe_table("raw_contratacoes")
+        MCP->>Glue: get_table() -> colunas e structs aninhados
+        Glue-->>MCP: Schema completo da tabela
+        MCP-->>LLM: Metadados estruturados
     end
 
-    subgraph AWS["AWS Serverless Lakehouse (us-east-2)"]
-        S3["Amazon S3<br/>(Raw Zone)"]
-        Glue["AWS Glue<br/>Data Catalog"]
-        Athena["Amazon Athena<br/>(Serverless SQL)"]
-    end
+    rect rgb(254, 249, 231)
+        Note over LLM, Athena: FASE 3 — Validação Read-Only, Guardrails e Execução no Athena
+        LLM->>MCP: Tool call: run_read_only_query(sql)
+        Note over MCP: Remove comentários (--, /* */) e literais ('...')<br/>Bloqueia múltiplas queries e DDL/DML (DROP, UNLOAD, CTAS...)
 
-    subgraph AI["AI Interface"]
-        MCP["MCP Server<br/>(Python / MCP SDK v2)"]
-        LLM["Claude Code /<br/>MCP Client"]
+        alt Query bloqueada pelo Validador
+            MCP-->>LLM: Raise ToolError("Operação bloqueada: ...")
+            Note over LLM: Modelo recebe o motivo exato e reescreve a SQL sozinho
+        else Query Read-Only válida (SELECT / WITH / SHOW / DESCRIBE)
+            MCP->>Athena: start_query_execution(sql)
+            loop Polling de Status (Timeout rígido de 60s)
+                MCP->>Athena: get_query_execution(QueryExecutionId)
+                Athena-->>MCP: QUEUED / RUNNING / SUCCEEDED
+            end
+            Note over MCP: Proteção de Contexto: MaxResults = 50 linhas
+            Athena-->>MCP: ResultSet estruturado (até 50 registros)
+            MCP-->>LLM: JSON limpo com os dados
+            LLM-->>User: 📊 Resposta analítica consolidada em linguagem natural
+        end
     end
-
-    GA -->|Runs extract_pncp.py| API
-    API -->|JSON Payload| S3
-    S3 -->|Schema Metadata| Glue
-    Glue --- Athena
-    S3 -->|Scans Data| Athena
-    Athena <-->|Read-Only SQL| MCP
-    MCP <-->|stdio / Tools| LLM
 ```
 
 ---
 
-## ✨ Key Engineering Highlights
+## 🛡️ Segurança & Guardrails by Design
 
-* **Zero-Idle Serverless Stack:** Built entirely on pay-per-use AWS services (S3, Glue Data Catalog, and Athena) with automated ingestion via GitHub Actions.
-* **Modern Python Tooling:** Managed with [`uv`](https://docs.astral.sh/uv/) and Python 3.13 for deterministic, sub-second dependency resolution (`uv.lock`).
-* **AI-Native Data Access (MCP):** Implements the Model Context Protocol (`MCPServer` v2) so LLMs can autonomously discover schemas and execute analytical queries without manual SQL writing.
-* **Security & Governance by Design:**
-  * **IAM Least Privilege:** Automated ingestion runs under a dedicated IAM user (`github-actions-pncp`) restricted exclusively to `s3:PutObject` on the `raw/*` prefix.
-  * **Read-Only SQL Guardrails:** The MCP server enforces strict read-only query validation before dispatching SQL to Amazon Athena, preventing destructive DDL/DML operations.
-
----
-
-## 🛠️ MCP Tools Exposed
-
-The server (`src/mcp_server.py`) exposes three tools to any compatible MCP client:
-
-| Tool | Description |
-| :--- | :--- |
-| `list_tables` | Queries AWS Glue Data Catalog to list all available tables in the Lakehouse database. |
-| `describe_table` | Returns column names and nested data types (including `struct` schemas) for a given table. |
-| `run_read_only_query` | Validates and executes read-only `SELECT` queries on Amazon Athena and returns structured results. |
+| Camada | Mecanismo Implementado | Proteção Garantida |
+| :--- | :--- | :--- |
+| **IAM (Ingestão)** | Política *Least Privilege* no usuário `github-actions-pncp` | Permissão restrita exclusivamente a `s3:PutObject` no prefixo `raw/*`. |
+| **Validador SQL** | *Sanitizer* de comentários/strings + Regex com `\b` | Bloqueia `DROP`, `DELETE`, `CTAS`, `UNLOAD` e *multi-statements* sem gerar falsos positivos em `LIKE '%update%'`. |
+| **Feedback para IA** | Exceções via `ToolError` (MCP SDK v2) | O cliente recebe a causa exata do bloqueio/erro e consegue corrigir a query automaticamente. |
+| **Resiliência & Custo** | `QUERY_TIMEOUT_SECONDS = 60` + `MAX_ROWS = 50` | Cancela queries travadas no Athena (`stop_query_execution`) e impede estouro de tokens no LLM. |
 
 ---
 
-## 📂 Project Structure
+## 🛠️ MCP Tools Expostas
 
-```text
-pncp-lakehouse-mcp/
-├── .github/
-│   └── workflows/
-│       └── extract_pncp.yml   # Daily automated ingestion pipeline (11:00 UTC)
-├── src/
-│   ├── extract_pncp.py        # PNCP API extractor & S3 loader
-│   └── mcp_server.py          # MCP Server (Glue + Athena integration)
-├── pyproject.toml             # Project dependencies & uv configuration
-├── uv.lock                    # Locked dependency tree
-└── .python-version            # Python 3.13
-```
+O servidor (`src/mcp_server.py`) expõe 3 ferramentas padronizadas para qualquer cliente compatível com MCP:
+
+| Tool | Parâmetros | Descrição |
+| :--- | :--- | :--- |
+| `list_tables` | — | Consulta o AWS Glue Data Catalog e lista todas as tabelas do Lakehouse. |
+| `describe_table` | `table_name: str` | Retorna colunas e tipos (incluindo `struct` aninhados) para geração precisa de SQL. |
+| `run_read_only_query` | `sql: str` | Valida a consulta, executa no Amazon Athena com timeout de 60s e retorna até 50 linhas. |
 
 ---
 
-## 🚀 Getting Started
+## 🚀 Como Rodar
 
-### Prerequisites
-* [uv](https://docs.astral.sh/uv/getting-started/installation/) installed
-* AWS credentials configured locally (`aws configure`) with read access to Glue, Athena, and S3 (`us-east-2`)
+### Pré-requisitos
+* [`uv`](https://docs.astral.sh/uv/getting-started/installation/) instalado
+* Credenciais AWS configuradas localmente (`aws configure`) com leitura em Glue, Athena e S3 (`us-east-2`)
 
-### 1. Clone & Install Dependencies
+### 1. Clone e sincronize o ambiente
 ```bash
 git clone [https://github.com/jsantos-aie/pncp-lakehouse-mcp.git](https://github.com/jsantos-aie/pncp-lakehouse-mcp.git)
 cd pncp-lakehouse-mcp
 uv sync
 ```
 
-### 2. Run Ingestion Locally (Optional)
-```bash
-uv run python src/extract_pncp.py
-```
+### 2. Conecte ao Claude Code ou Claude Desktop
 
-### 3. Connect to Claude Code
-Register the MCP server directly in Claude Code:
+<details>
+<summary><b>Opção A — Claude Code (CLI)</b></summary>
 
 ```bash
-claude mcp add pncp-athena -- uv --directory /absolute/path/to/pncp-lakehouse-mcp run python src/mcp_server.py
+claude mcp add pncp-athena -- uv --directory /caminho/absoluto/para/pncp-lakehouse-mcp run python src/mcp_server.py
 ```
 
-Verify the connection with `claude mcp list`, launch `claude`, and try asking:
-> *"Using the pncp-athena server, inspect the available tables and summarize the top 5 highest-value public procurements in Santa Catarina."*
+</details>
+
+<details>
+<summary><b>Opção B — Claude Desktop (macOS)</b></summary>
+
+Com o app fechado (`Cmd + Q`), adicione ao `~/Library/Application Support/Claude/claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "pncp-athena": {
+      "command": "/caminho/completo/para/uv",
+      "args": [
+        "--directory",
+        "/caminho/absoluto/para/pncp-lakehouse-mcp",
+        "run",
+        "python",
+        "src/mcp_server.py"
+      ],
+      "env": {
+        "AWS_PROFILE": "default",
+        "AWS_DEFAULT_REGION": "us-east-2"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+---
+
+## 📂 Estrutura do Projeto
+
+```text
+pncp-lakehouse-mcp/
+├── .github/workflows/
+│   └── extract_pncp.yml      # Pipeline diário (cron 11:00 UTC + dispatch manual)
+├── src/
+│   ├── extract_pncp.py       # Extrator da API PNCP -> Amazon S3 (Raw)
+│   └── mcp_server.py         # Servidor MCP (Glue + Athena + Guardrails SQL)
+├── pyproject.toml            # Dependências e configuração uv
+├── uv.lock                   # Árvore determinística de pacotes
+└── .python-version           # Python 3.13
+```
 
 ---
 
 ## 🗺️ Roadmap
 
-- [x] Automated daily ingestion from PNCP API to S3 Raw Zone via GitHub Actions
-- [x] AWS Glue Catalog & Amazon Athena querying layer (`raw_contratacoes`)
-- [x] Local MCP Server (`stdio`) with read-only SQL guardrails
-- [ ] **Medallion Architecture:** Add Silver/Gold layers in Apache Parquet (partitioned by date) for cost-optimized Athena scans
-- [ ] **Remote MCP Deployment:** Expose the server via `streamable-http` with Bearer token auth on AWS App Runner / Lambda
+- [x] Ingestão diária automatizada (PNCP → S3 Raw) via GitHub Actions
+- [x] Catálogo AWS Glue e camada analítica serverless no Amazon Athena
+- [x] Servidor MCP local (`stdio`) com guardrails *read-only*, `ToolError`, timeout e limite de linhas
+- [ ] **Arquitetura Medallion:** Camadas Silver/Gold em Apache Parquet particionado por data para reduzir custos de scan no Athena
+- [ ] **Deploy Remoto MCP:** Expor o servidor via `streamable-http` com autenticação Bearer na AWS (App Runner / Lambda)
 
 ---
 
-## 👤 Author
-
-**José Santos** — Data & AI Engineer  
-[GitHub](https://github.com/jsantos-aie)
+<div align="center">
+Desenvolvido por <b>José Santos</b> — Data & AI Engineer • <a href="https://github.com/jsantos-aie">GitHub</a>
+</div>
+EOF
