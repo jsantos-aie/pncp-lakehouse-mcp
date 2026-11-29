@@ -90,7 +90,7 @@ sequenceDiagram
 
 | Camada | Mecanismo Implementado | Proteção Garantida |
 | :--- | :--- | :--- |
-| **Autenticação CI/CD** | **GitHub OIDC** (`role-to-assume` em `infra/iam.tf`) | Elimina *access keys* estáticas; permissão restrita a `s3:PutObject` em `raw/*`. |
+| **Autenticação CI/CD** | **GitHub OIDC** (`role-to-assume` em `infra/iam.tf`) | Elimina *access keys* estáticas; permissão Sem chaves estáticas. Escreve só em `raw/*` e `silver/*`; Athena só no workgroup `pncp_etl`; Glue só no database `pncp_lakehouse`.. |
 | **IAM (MCP Read-Only)** | Policy dedicada `pncp-mcp-readonly-policy` (Terraform) | Restringe leitura ao database `pncp_lakehouse`, workgroup `pncp_mcp_readonly` e prefixos S3 autorizados. |
 | **Validador SQL** | *Tokenizer* de passagem única + 19 testes em `pytest` | Bloqueia *multi-statements* e DDL/DML sem falhar em `'a--' ; DROP` ou identificadores `"update"`. |
 | **Controle de Custo** | Workgroup Athena (`bytes_scanned_cutoff_per_query = 100 MB`) + Timeout 60s | Cancela queries pesadas ou travadas (`stop_query_execution`) e limpa `athena-results/` em 7 dias. |
@@ -146,7 +146,7 @@ uv run python src/extract_pncp.py --date 2026-11-27
 <summary><b>Opção A — Claude Code (CLI)</b></summary>
 
 ```bash
-claude mcp add pncp-athena -- uv --directory /caminho/absoluto/para/pncp-lakehouse-mcp run python src/mcp_server.py
+claude mcp add pncp-athena -- uv --directory /caminho/absoluto/para/pncp-lakehouse-mcp run python -m src.mcp_server
 ```
 
 </details>
@@ -166,7 +166,7 @@ Com o app fechado (`Cmd + Q`), adicione ao `~/Library/Application Support/Claude
         "/caminho/absoluto/para/pncp-lakehouse-mcp",
         "run",
         "python",
-        "src/mcp_server.py"
+        "-m", "src.mcp_server"
       ],
       "env": {
         "AWS_DEFAULT_REGION": "us-east-2",
@@ -221,3 +221,33 @@ pncp-lakehouse-mcp/
 <div align="center">
 Desenvolvido por <b>José Santos</b> — Data & AI Engineer • <a href="https://github.com/jsantos-aie">GitHub</a>
 </div>
+
+## Camada Silver (Apache Iceberg)
+
+A tabela `silver_contratacoes` (Parquet + compressão `zstd`, particionada por `uf` e `dt_referencia`) é deduplicada com `MERGE` idempotente, que só grava o dado mais novo a partir de `dataAtualizacaoGlobal`.
+
+Para executar manualmente para uma data específica:
+
+```bash
+uv run python src/build_silver.py --date 2026-11-27
+```
+
+**Ganho medido (benchmark de custo das consultas de referência):**
+- A mesma soma de `valor_total_estimado` para SC em `2026-11-27` lê **869.213 bytes** na `raw_contratacoes` (JSONL) contra **2.081 bytes** na `silver_contratacoes` (Iceberg/Parquet).
+- Para reproduzir o benchmark localmente:
+
+```bash
+uv run python -m evals.run_eval
+```
+
+## Roadmap
+
+- [x] Silver em Iceberg com `MERGE` idempotente
+- [ ] Camada Gold (agregações analíticas por órgão/modalidade)
+- [ ] Captura de atualizações via `/contratacoes/atualizacao`
+
+## Limitações conhecidas
+
+- **Valor homologado nulo em modalidades com disputa:** licitações como Pregão Eletrônico são publicadas sem valor homologado na foto D-2; o valor só aparece semanas depois via endpoint de atualização.
+- **Escopo geográfico:** a ingestão atual cobre apenas `SC` (expansível alterando a lista de UFs).
+- **Execução do MCP:** o servidor MCP roda apenas localmente via `stdio`.

@@ -168,7 +168,13 @@ if __name__ == "__main__":
     parser.add_argument("--uf", default="SC", help="UF da partição (padrão: SC)")
     args = parser.parse_args()
 
-    datetime.strptime(args.date, "%Y-%m-%d")
+    try:
+        try:
+        datetime.strptime(args.date, "%Y-%m-%d")
+    except ValueError:
+        parser.error(f"Data inválida (use AAAA-MM-DD): {args.date}")
+    except ValueError:
+        parser.error(f"Data inválida (use AAAA-MM-DD): {args.date}")
     if not re.fullmatch(r"[A-Z]{2}", args.uf):
         parser.error(f"UF inválida: {args.uf}")
 
