@@ -20,4 +20,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --locked --dev
+      - run: uv run python -m compileall -q src evals
       - run: uv run pytest -v

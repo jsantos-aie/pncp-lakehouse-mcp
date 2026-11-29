@@ -169,10 +169,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     try:
-        try:
         datetime.strptime(args.date, "%Y-%m-%d")
-    except ValueError:
-        parser.error(f"Data inválida (use AAAA-MM-DD): {args.date}")
     except ValueError:
         parser.error(f"Data inválida (use AAAA-MM-DD): {args.date}")
     if not re.fullmatch(r"[A-Z]{2}", args.uf):
