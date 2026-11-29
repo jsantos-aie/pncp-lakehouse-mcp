@@ -10,6 +10,8 @@ DATABASE = os.getenv("ATHENA_DATABASE", "pncp_lakehouse")
 OUTPUT_LOCATION = os.getenv(
     "ATHENA_OUTPUT_LOCATION", "s3://pncp-lakehouse-jsantos/athena-results/"
 )
+QUERY_TIMEOUT_SECONDS = int(os.getenv("ATHENA_QUERY_TIMEOUT", "60"))
+MAX_ROWS = int(os.getenv("ATHENA_MAX_ROWS", "50"))
 
 glue_client = boto3.client("glue", region_name=AWS_REGION)
 athena_client = boto3.client("athena", region_name=AWS_REGION)
@@ -77,7 +79,7 @@ def describe_table(table_name: str) -> list[dict[str, str]]:
 
 @mcp.tool()
 def run_read_only_query(sql: str) -> list[dict[str, str]]:
-    """Valida e executa uma consulta SQL somente leitura no Amazon Athena."""
+    """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas)."""
     _validate_read_only_sql(sql)
 
     try:
@@ -88,6 +90,7 @@ def run_read_only_query(sql: str) -> list[dict[str, str]]:
         )
         query_execution_id = execution["QueryExecutionId"]
 
+        deadline = time.monotonic() + QUERY_TIMEOUT_SECONDS
         while True:
             status_resp = athena_client.get_query_execution(
                 QueryExecutionId=query_execution_id
@@ -100,16 +103,24 @@ def run_read_only_query(sql: str) -> list[dict[str, str]]:
                     "StateChangeReason", "Motivo desconhecido"
                 )
                 raise ToolError(f"A query falhou no Athena ({state}): {reason}")
+            if time.monotonic() >= deadline:
+                athena_client.stop_query_execution(QueryExecutionId=query_execution_id)
+                raise ToolError(
+                    f"Timeout: a query excedeu o limite de {QUERY_TIMEOUT_SECONDS}s no Athena e foi cancelada."
+                )
             time.sleep(1)
 
-        results = athena_client.get_query_results(QueryExecutionId=query_execution_id)
+        # +1 porque a primeira linha do Athena é o cabeçalho
+        results = athena_client.get_query_results(
+            QueryExecutionId=query_execution_id, MaxResults=MAX_ROWS + 1
+        )
         rows = results["ResultSet"]["Rows"]
         if len(rows) <= 1:
             return []
 
         headers = [col.get("VarCharValue", "") for col in rows[0]["Data"]]
         parsed_rows = []
-        for row in rows[1:]:
+        for row in rows[1 : MAX_ROWS + 1]:
             values = [col.get("VarCharValue", "") for col in row["Data"]]
             parsed_rows.append(dict(zip(headers, values)))
 
