@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .env
 .ipynb_checkpoints/
+.terraform/
+*.tfstate
+*.tfstate.*

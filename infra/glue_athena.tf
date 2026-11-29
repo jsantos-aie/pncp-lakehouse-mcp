@@ -64,6 +64,26 @@ resource "aws_glue_catalog_table" "raw_contratacoes" {
       type = "string"
     }
     columns {
+      name = "modalidadeid"
+      type = "int"
+    }
+    columns {
+      name = "modalidadenome"
+      type = "string"
+    }
+    columns {
+      name = "situacaocompranome"
+      type = "string"
+    }
+    columns {
+      name = "anocompra"
+      type = "int"
+    }
+    columns {
+      name = "srp"
+      type = "boolean"
+    }
+    columns {
       name = "orgaoentidade"
       type = "struct<cnpj:string,razaosocial:string,poderid:string,esferaid:string>"
     }

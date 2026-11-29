@@ -100,3 +100,23 @@ resource "aws_iam_policy" "mcp_readonly" {
     ]
   })
 }
+
+resource "aws_iam_role" "mcp_readonly" {
+  name = "pncp-mcp-readonly"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
+        Action    = "sts:AssumeRole"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "mcp_readonly" {
+  role       = aws_iam_role.mcp_readonly.name
+  policy_arn = aws_iam_policy.mcp_readonly.arn
+}

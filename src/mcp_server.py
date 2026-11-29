@@ -106,7 +106,7 @@ def describe_table(table_name: str) -> list[dict[str, Any]]:
 
 @mcp.tool()
 def run_read_only_query(sql: str) -> list[dict[str, str | None]]:
-    """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas)."""
+    """Valida e executa uma consulta SQL somente leitura no Amazon Athena (máximo de 50 linhas). Sempre filtre pelas partições `uf` e `dt` quando disponíveis para evitar estourar o limite de 100 MB por query."""
     _validate_read_only_sql(sql)
 
     try:

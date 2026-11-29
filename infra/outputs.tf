@@ -14,3 +14,8 @@ output "github_actions_role_arn" {
 output "mcp_readonly_policy_arn" {
   value = aws_iam_policy.mcp_readonly.arn
 }
+
+output "mcp_readonly_role_arn" {
+  description = "Use este ARN no ~/.aws/config em um profile com role_arn"
+  value       = aws_iam_role.mcp_readonly.arn
+}
