@@ -2,12 +2,14 @@
 
 # 🏛️ PNCP Serverless Lakehouse & MCP Server
 
-**Serverless Data Lakehouse na AWS + Servidor MCP (Model Context Protocol) para análise de licitações públicas brasileiras em linguagem natural.**
+**Serverless Data Lakehouse na AWS (Terraform IaC) + Servidor MCP (Model Context Protocol) para análise de licitações públicas brasileiras em linguagem natural.**
 
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![uv](https://img.shields.io/badge/uv-Package_Manager-DE5FE9?style=for-the-badge&logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
 [![AWS](https://img.shields.io/badge/AWS-S3_%7C_Glue_%7C_Athena-232F3E?style=for-the-badge&logo=amazonaws&logoColor=FF9900)](https://aws.amazon.com/)
+[![Terraform](https://img.shields.io/badge/Terraform-IaC-7B42BC?style=for-the-badge&logo=terraform&logoColor=white)](https://www.terraform.io/)
 [![MCP SDK v2](https://img.shields.io/badge/MCP-SDK_v2-000000?style=for-the-badge)](https://modelcontextprotocol.io/)
+[![CI](https://img.shields.io/github/actions/workflow/status/jsantos-aie/pncp-lakehouse-mcp/ci.yml?style=for-the-badge&label=CI%20%7C%20Pytest)](https://github.com/jsantos-aie/pncp-lakehouse-mcp/actions/workflows/ci.yml)
 [![Daily PNCP Extraction](https://img.shields.io/github/actions/workflow/status/jsantos-aie/pncp-lakehouse-mcp/extract_pncp.yml?style=for-the-badge&label=Daily%20Pipeline)](https://github.com/jsantos-aie/pncp-lakehouse-mcp/actions/workflows/extract_pncp.yml)
 
 [Fluxo de Execução](#-fluxo-de-execução-end-to-end) • [Segurança & Guardrails](#-segurança--guardrails-by-design) • [Tools MCP](#-mcp-tools-expostas) • [Como Rodar](#-como-rodar) • [Roadmap](#-roadmap)
@@ -18,11 +20,11 @@
 
 ## 🎯 Visão Geral
 
-Este projeto resolve um problema real de Engenharia de Dados e IA: **como expor dados públicos governamentais (PNCP — Santa Catarina) para LLMs de forma automatizada, barata e segura**, sem dar acesso destrutivo ao Data Lake e sem estourar a janela de contexto do modelo.
+Este projeto resolve um problema real de Engenharia de Dados e IA: **como expor dados públicos governamentais (PNCP — Santa Catarina) para LLMs de forma automatizada, barata, reproduzível e segura**, sem dar acesso destrutivo ao Data Lake e sem estourar a janela de contexto do modelo.
 
-* **Ingestão 100% Automatizada:** Pipeline diário via GitHub Actions (08:00 BRT) gravando JSON na camada `raw/` do Amazon S3.
-* **Arquitetura Zero-Idle:** Custo próximo de zero usando apenas serviços Serverless da AWS (`S3`, `Glue Data Catalog` e `Athena` em `us-east-2`).
-* **AI-Native (MCP):** Servidor MCP em Python (`stdio`) que permite ao Claude descobrir schemas e gerar consultas SQL otimizadas de forma autônoma.
+* **Ingestão Resiliente & Completa:** Pipeline diário via GitHub Actions (autenticado por **OIDC**, sem chaves estáticas) com paginação completa, múltiplas modalidades, deduplicação por `numeroControlePNCP`, *retry/backoff* exponencial e suporte a *backfill* via CLI.
+* **Infraestrutura como Código (Terraform):** Bucket S3 privado com *lifecycle* de 7 dias, AWS Glue com **Partition Projection** (dispensando Crawler/`MSCK`) e Workgroup do Athena com corte rígido de **100 MB por query**.
+* **AI-Native (MCP):** Servidor MCP em Python (`stdio`) com validador SQL em passagem única, `PartitionKeys` expostas no `describe_table` e suíte de testes unitários em CI (`pytest`).
 
 ---
 
@@ -32,7 +34,7 @@ Este projeto resolve um problema real de Engenharia de Dados e IA: **como expor 
 sequenceDiagram
     autonumber
     actor User as 👤 Usuário (Claude Desktop / Code)
-    participant GA as ⚙️ GitHub Actions (Cron 08h BRT)
+    participant GA as ⚙️ GitHub Actions (OIDC)
     participant PNCP as 🌐 API Pública PNCP (SC)
     participant S3 as 🪣 Amazon S3 (Raw Zone)
     participant LLM as 🤖 Claude (MCP Client)
@@ -41,40 +43,40 @@ sequenceDiagram
     participant Athena as ⚡ Amazon Athena
 
     rect rgba(59, 130, 246, 0.12)
-        Note over GA, S3: FASE 1 — Ingestão Automatizada Diária (IAM Least Privilege: apenas s3:PutObject em raw/*)
-        GA->>PNCP: Executa extract_pncp.py (GET contratações SC)
-        PNCP-->>GA: Retorna payload JSON das licitações
-        GA->>S3: Upload particionado em s3://pncp-lakehouse-jsantos/raw/
+        Note over GA, S3: FASE 1 — Ingestão Diária via OIDC (Paginação completa + Retry/Backoff + Deduplicação)
+        GA->>PNCP: extract_pncp.py (GET modalidades 4, 6, 8, 9 — todas as páginas)
+        PNCP-->>GA: Payloads JSON paginados
+        GA->>S3: Upload JSONL particionado em s3://pncp-lakehouse-jsantos/raw/uf=SC/dt=YYYY-MM-DD/
     end
 
     rect rgba(16, 185, 129, 0.12)
-        Note over User, Glue: FASE 2 — Descoberta Autônoma de Schema via MCP
+        Note over User, Glue: FASE 2 — Descoberta Autônoma de Schema e Partition Keys via MCP
         User->>LLM: "Quais as 5 maiores contratações em SC?"
         LLM->>MCP: Tool call: list_tables()
         MCP->>Glue: get_tables(DatabaseName="pncp_lakehouse")
         Glue-->>MCP: ["raw_contratacoes"]
         MCP-->>LLM: Lista de tabelas disponíveis
         LLM->>MCP: Tool call: describe_table("raw_contratacoes")
-        MCP->>Glue: get_table() -> colunas e structs aninhados
-        Glue-->>MCP: Schema completo da tabela
+        MCP->>Glue: get_table() -> Columns + PartitionKeys (uf, dt)
+        Glue-->>MCP: Schema completo + chaves de partição
         MCP-->>LLM: Metadados estruturados
     end
 
     rect rgba(245, 158, 11, 0.12)
-        Note over LLM, Athena: FASE 3 — Validação Read-Only, Guardrails e Execução no Athena
+        Note over LLM, Athena: FASE 3 — Validador Single-Pass, Guardrails e Workgroup com Scan Cutoff (100 MB)
         LLM->>MCP: Tool call: run_read_only_query(sql)
-        Note over MCP: Remove comentários (--, /* */) e literais ('...')<br/>Bloqueia múltiplas queries e DDL/DML (DROP, UNLOAD, CTAS...)
+        Note over MCP: Tokenizer de passagem única (strings, aspas duplas, comentários)<br/>Bloqueia múltiplas queries e DDL/DML (DROP, UNLOAD, CTAS, MSCK...)
 
         alt Query bloqueada pelo Validador
             MCP-->>LLM: Raise ToolError("Operação bloqueada: ...")
             Note over LLM: Modelo recebe o motivo exato e reescreve a SQL sozinho
         else Query Read-Only válida (SELECT / WITH / SHOW / DESCRIBE)
-            MCP->>Athena: start_query_execution(sql)
+            MCP->>Athena: start_query_execution(sql, WorkGroup="pncp_mcp_readonly")
             loop Polling de Status (Timeout rígido de 60s)
                 MCP->>Athena: get_query_execution(QueryExecutionId)
                 Athena-->>MCP: QUEUED / RUNNING / SUCCEEDED
             end
-            Note over MCP: Proteção de Contexto: MaxResults = 50 linhas
+            Note over MCP: Proteção de Contexto: MaxResults = 50 linhas (preservando NULL)
             Athena-->>MCP: ResultSet estruturado (até 50 registros)
             MCP-->>LLM: JSON limpo com os dados
             LLM-->>User: 📊 Resposta analítica consolidada em linguagem natural
@@ -88,10 +90,11 @@ sequenceDiagram
 
 | Camada | Mecanismo Implementado | Proteção Garantida |
 | :--- | :--- | :--- |
-| **IAM (Ingestão)** | Política *Least Privilege* no usuário `github-actions-pncp` | Permissão restrita exclusivamente a `s3:PutObject` no prefixo `raw/*`. |
-| **Validador SQL** | *Sanitizer* de comentários/strings + Regex com `\b` | Bloqueia `DROP`, `DELETE`, `CTAS`, `UNLOAD` e *multi-statements* sem gerar falsos positivos em `LIKE '%update%'`. |
-| **Feedback para IA** | Exceções via `ToolError` (MCP SDK v2) | O cliente recebe a causa exata do bloqueio/erro e consegue corrigir a query automaticamente. |
-| **Resiliência & Custo** | `QUERY_TIMEOUT_SECONDS = 60` + `MAX_ROWS = 50` | Cancela queries travadas no Athena (`stop_query_execution`) e impede estouro de tokens no LLM. |
+| **Autenticação CI/CD** | **GitHub OIDC** (`role-to-assume` em `infra/iam.tf`) | Elimina *access keys* estáticas; permissão restrita a `s3:PutObject` em `raw/*`. |
+| **IAM (MCP Read-Only)** | Policy dedicada `pncp-mcp-readonly-policy` (Terraform) | Restringe leitura ao database `pncp_lakehouse`, workgroup `pncp_mcp_readonly` e prefixos S3 autorizados. |
+| **Validador SQL** | *Tokenizer* de passagem única + 19 testes em `pytest` | Bloqueia *multi-statements* e DDL/DML sem falhar em `'a--' ; DROP` ou identificadores `"update"`. |
+| **Controle de Custo** | Workgroup Athena (`bytes_scanned_cutoff_per_query = 100 MB`) + Timeout 60s | Cancela queries pesadas ou travadas (`stop_query_execution`) e limpa `athena-results/` em 7 dias. |
+| **Proteção de Contexto** | `MAX_ROWS = 50` + `ToolError` (MCP SDK v2) | Impede estouro de tokens no LLM e devolve erros estruturados para autocorreção da query. |
 
 ---
 
@@ -102,25 +105,42 @@ O servidor (`src/mcp_server.py`) expõe 3 ferramentas padronizadas para qualquer
 | Tool | Parâmetros | Descrição |
 | :--- | :--- | :--- |
 | `list_tables` | — | Consulta o AWS Glue Data Catalog e lista todas as tabelas do Lakehouse. |
-| `describe_table` | `table_name: str` | Retorna colunas e tipos (incluindo `struct` aninhados) para geração precisa de SQL. |
-| `run_read_only_query` | `sql: str` | Valida a consulta, executa no Amazon Athena com timeout de 60s e retorna até 50 linhas. |
+| `describe_table` | `table_name: str` | Retorna colunas (`struct` aninhados inclusos) e `PartitionKeys` (`uf`, `dt`) para *partition pruning*. |
+| `run_read_only_query` | `sql: str` | Valida a consulta, executa no Workgroup do Athena com timeout de 60s e retorna até 50 linhas. |
 
 ---
 
 ## 🚀 Como Rodar
 
 ### Pré-requisitos
-* [`uv`](https://docs.astral.sh/uv/getting-started/installation/) instalado
-* Credenciais AWS configuradas localmente (`aws configure`) com leitura em Glue, Athena e S3 (`us-east-2`)
+* [`uv`](https://docs.astral.sh/uv/getting-started/installation/) e [`terraform`](https://developer.hashicorp.com/terraform/downloads) (>= 1.6)
+* Credenciais AWS configuradas localmente (`aws configure`) em `us-east-2`
 
-### 1. Clone e sincronize o ambiente
+### 1. Clone, instale e rode os testes
 ```bash
 git clone [https://github.com/jsantos-aie/pncp-lakehouse-mcp.git](https://github.com/jsantos-aie/pncp-lakehouse-mcp.git)
 cd pncp-lakehouse-mcp
-uv sync
+uv sync --dev
+uv run pytest -v
 ```
 
-### 2. Conecte ao Claude Code ou Claude Desktop
+### 2. Provisione a infraestrutura na AWS (Terraform)
+```bash
+cd infra
+terraform init
+terraform apply
+```
+
+### 3. Execute o extrator (ou faça backfill de uma data específica)
+```bash
+# Dry-run local (sem upload para o S3)
+uv run python src/extract_pncp.py --date 2026-11-27 --dry-run
+
+# Upload real para o S3
+uv run python src/extract_pncp.py --date 2026-11-27
+```
+
+### 4. Conecte ao Claude Code ou Claude Desktop
 
 <details>
 <summary><b>Opção A — Claude Code (CLI)</b></summary>
@@ -149,8 +169,8 @@ Com o app fechado (`Cmd + Q`), adicione ao `~/Library/Application Support/Claude
         "src/mcp_server.py"
       ],
       "env": {
-        "AWS_PROFILE": "default",
-        "AWS_DEFAULT_REGION": "us-east-2"
+        "AWS_DEFAULT_REGION": "us-east-2",
+        "ATHENA_WORKGROUP": "pncp_mcp_readonly"
       }
     }
   }
@@ -166,11 +186,22 @@ Com o app fechado (`Cmd + Q`), adicione ao `~/Library/Application Support/Claude
 ```text
 pncp-lakehouse-mcp/
 ├── .github/workflows/
-│   └── extract_pncp.yml      # Pipeline diário (cron 11:00 UTC + dispatch manual)
+│   ├── ci.yml                # Testes unitários (pytest) em todo push e PR
+│   └── extract_pncp.yml      # Pipeline diário via OIDC (cron + backfill manual)
+├── infra/
+│   ├── versions.tf           # Provider AWS e versão mínima do Terraform
+│   ├── variables.tf          # Parâmetros do Lakehouse e limite de scan
+│   ├── s3.tf                 # Bucket privado + lifecycle de 7 dias em athena-results/
+│   ├── glue_athena.tf        # Glue com Partition Projection + Workgroup Athena (100 MB)
+│   ├── iam.tf                # OIDC GitHub Actions + Policy Read-Only do MCP
+│   └── outputs.tf            # ARNs e nomes dos recursos provisionados
 ├── src/
-│   ├── extract_pncp.py       # Extrator da API PNCP -> Amazon S3 (Raw)
-│   └── mcp_server.py         # Servidor MCP (Glue + Athena + Guardrails SQL)
-├── pyproject.toml            # Dependências e configuração uv
+│   ├── extract_pncp.py       # Extrator paginado com retry, deduplicação e CLI de backfill
+│   └── mcp_server.py         # Servidor MCP (Glue + Athena + Validador SQL single-pass)
+├── tests/
+│   ├── test_extract_pncp.py  # Testes de paginação, 204 e deduplicação
+│   └── test_sql_validator.py # 19 cenários de segurança do validador SQL
+├── pyproject.toml            # Dependências, uv e configuração do pytest
 ├── uv.lock                   # Árvore determinística de pacotes
 └── .python-version           # Python 3.13
 ```
@@ -179,10 +210,10 @@ pncp-lakehouse-mcp/
 
 ## 🗺️ Roadmap
 
-- [x] Ingestão diária automatizada (PNCP → S3 Raw) via GitHub Actions
-- [x] Catálogo AWS Glue e camada analítica serverless no Amazon Athena
-- [x] Servidor MCP local (`stdio`) com guardrails *read-only*, `ToolError`, timeout e limite de linhas
-- [ ] **Arquitetura Medallion:** Camadas Silver/Gold em Apache Parquet particionado por data para reduzir custos de scan no Athena
+- [x] Ingestão diária automatizada com paginação completa, retry/backoff e backfill (PNCP → S3 Raw)
+- [x] Infraestrutura como Código (Terraform) com Partition Projection no Glue, Workgroup com limite de scan e OIDC
+- [x] Servidor MCP local (`stdio`) com validador SQL em passagem única, `PartitionKeys`, `ToolError` e CI com `pytest`
+- [ ] **Arquitetura Medallion:** Camadas Silver/Gold em Apache Parquet/Iceberg para reduzir custos de scan no Athena
 - [ ] **Deploy Remoto MCP:** Expor o servidor via `streamable-http` com autenticação Bearer na AWS (App Runner / Lambda)
 
 ---
