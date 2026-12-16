@@ -11,6 +11,7 @@
 [![MCP SDK v2](https://img.shields.io/badge/MCP-SDK_v2-000000?style=for-the-badge)](https://modelcontextprotocol.io/)
 [![CI](https://img.shields.io/github/actions/workflow/status/jsantos-aie/pncp-lakehouse-mcp/ci.yml?style=for-the-badge&label=CI%20%7C%20Pytest)](https://github.com/jsantos-aie/pncp-lakehouse-mcp/actions/workflows/ci.yml)
 [![Daily PNCP Extraction](https://img.shields.io/github/actions/workflow/status/jsantos-aie/pncp-lakehouse-mcp/extract_pncp.yml?style=for-the-badge&label=Daily%20Pipeline)](https://github.com/jsantos-aie/pncp-lakehouse-mcp/actions/workflows/extract_pncp.yml)
+[![M8ven Score](https://m8ven.ai/badge/mcp/jsantos-aie-pncp-lakehouse-mcp-deeyg8?v=b41e352e27bf020da252b0e8567ec216)](https://m8ven.ai/mcp/jsantos-aie-pncp-lakehouse-mcp-deeyg8?s=readme)
 
 [Fluxo de Execução](#-fluxo-de-execução-end-to-end) • [Segurança & Guardrails](#-segurança--guardrails-by-design) • [Tools MCP](#-mcp-tools-expostas) • [Camada Silver](#-camada-silver-apache-iceberg) • [Como Rodar](#-como-rodar) • [Roadmap](#-roadmap)
 
